@@ -1,0 +1,1 @@
+password = "KS360_FICTIF_CICD_UNIQUEMENT"
