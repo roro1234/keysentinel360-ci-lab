@@ -10,9 +10,46 @@ jobs:
   scan:
     name: KeySentinel360 scan
     runs-on: ubuntu-latest
+    outputs:
+      scanned_sha: ${{ steps.scan.outputs.sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - name: Scan les fichiers fictifs
-        run: python3 scanner_depots.py --root fixtures --label github-ci-lab --out "$RUNNER_TEMP/ks360-report.json" --ci
+        id: scan
+        shell: bash
+        run: |
+          python3 scanner_depots.py --root fixtures --label github-ci-lab --out "$RUNNER_TEMP/ks360-report.json" --ci
+          git rev-parse HEAD | sed 's/^/sha=/' >> "$GITHUB_OUTPUT"
+
+  verify_deployment:
+    name: Vérifier la révision avant le déploiement simulé
+    needs: scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Tester le refus d’un verdict sur une autre révision
+        shell: bash
+        env:
+          SCANNED_SHA: ${{ needs.scan.outputs.scanned_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          [[ "$SCANNED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" != "$SCANNED_SHA" ]]
+          verify_revision() {
+            [[ "$1" =~ ^[0-9a-f]{40}$ && "$2" =~ ^[0-9a-f]{40}$ && "$1" == "$2" ]]
+          }
+          if verify_revision "$SCANNED_SHA" "$BASE_SHA"; then
+            echo "MISMATCH_TEST=FAIL"
+            exit 1
+          fi
+          echo "MISMATCH_TEST=PASS"
+          verify_revision "$SCANNED_SHA" "$(git rev-parse HEAD)"
+          echo "MATCH_TEST=PASS"
+      - name: Simuler le déploiement du commit vérifié
+        shell: bash
+        run: echo "SIMULATED_DEPLOYMENT_SHA=$(git rev-parse HEAD)"
